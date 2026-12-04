@@ -8,6 +8,8 @@ refreshes silently after that.
 import http.server
 import json
 import os
+import secrets
+import time
 import urllib.parse
 import webbrowser
 
@@ -16,7 +18,10 @@ from dotenv import load_dotenv
 
 SEC = os.path.expanduser(os.environ.get("MSADS_SECRETS_DIR", "~/.msads"))
 os.makedirs(SEC, mode=0o700, exist_ok=True)
-os.chmod(SEC, 0o700)
+try:
+    os.chmod(SEC, 0o700)  # tighten a folder that already existed, too
+except PermissionError:
+    print(f"Warning: can't set {SEC} to 0700 (not your folder?). Make sure only you can read it.")
 load_dotenv(f"{SEC}/msads.env")
 
 CLIENT_ID = os.environ["MSADS_CLIENT_ID"]
@@ -41,11 +46,15 @@ captured = {}
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
+    timeout = 10  # a client that connects and sends nothing can't block the loop
+
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
         qs = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
-        if url.path != redirect.path or "state" not in qs:
-            self.send_response(404)  # ignore anything that isn't the sign-in redirect
+        # Only the real redirect counts: right path AND the state this run generated.
+        # Anything else (a stray tab, a web page poking localhost) gets a 404 and is ignored.
+        if url.path != redirect.path or not secrets.compare_digest(qs.get("state", ""), flow["state"]):
+            self.send_response(404)
             self.end_headers()
             return
         captured.update(qs)
@@ -59,17 +68,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 # Loopback only; keep serving until the real callback arrives (stray requests get a 404).
 server = http.server.HTTPServer(("127.0.0.1", redirect.port or 80), Handler)
-server.timeout = 300
-while not captured:
+server.timeout = 5
+deadline = time.time() + 300
+while not captured and time.time() < deadline:
     server.handle_request()
+if not captured:
+    raise SystemExit("No sign-in redirect within 5 minutes. Run auth.py again.")
 
 result = app.acquire_token_by_auth_code_flow(flow, captured)
 if "refresh_token" not in result:
     raise SystemExit(f"auth failed: {result.get('error')}: {result.get('error_description', '')[:300]}")
 
 out = f"{SEC}/msads_token.json"
-fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)  # private from the moment it exists
+tmp = f"{out}.{os.getpid()}.tmp"
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)  # private from the moment it exists
 with os.fdopen(fd, "w") as fh:
     json.dump({"refresh_token": result["refresh_token"]}, fh)
-os.chmod(out, 0o600)
+os.replace(tmp, out)  # atomic: a reader never sees a half-written file
 print("Refresh token stored at", out)

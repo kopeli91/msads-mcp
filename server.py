@@ -33,8 +33,11 @@ _token_cache = {"value": None, "expires": 0.0}
 def access_token() -> str:
     if _token_cache["value"] and time.time() < _token_cache["expires"] - 60:
         return _token_cache["value"]
-    with open(f"{SEC}/msads_token.json") as fh:
-        refresh = json.load(fh)["refresh_token"]
+    try:
+        with open(f"{SEC}/msads_token.json") as fh:
+            refresh = json.load(fh)["refresh_token"]
+    except (FileNotFoundError, KeyError, ValueError):
+        raise RuntimeError("No Microsoft Ads sign-in stored yet (or it's damaged). Run auth.py.") from None
     app = msal.ConfidentialClientApplication(
         CLIENT_ID, client_credential=CLIENT_SECRET,
         authority="https://login.microsoftonline.com/common",
@@ -45,9 +48,14 @@ def access_token() -> str:
                            "Re-run auth.py.")
     if res.get("refresh_token") and res["refresh_token"] != refresh:
         # Microsoft rotates refresh tokens; keep the newest so sign-in doesn't lapse.
-        fd = os.open(f"{SEC}/msads_token.json", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        # Write to a temp file and swap it in, so two sessions refreshing at once can't leave
+        # a half-written token file.
+        out = f"{SEC}/msads_token.json"
+        tmp = f"{out}.{os.getpid()}.tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as fh:
             json.dump({"refresh_token": res["refresh_token"]}, fh)
+        os.replace(tmp, out)
     _token_cache.update(value=res["access_token"], expires=time.time() + res.get("expires_in", 3600))
     return _token_cache["value"]
 

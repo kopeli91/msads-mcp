@@ -17,17 +17,22 @@ Before anything else, check which kind of login it is:
 - Go to API permissions → APIs my organization uses → Microsoft Advertising → Delegated → msads.manage. It has to be Delegated, because the Microsoft Ads API has no client-credentials flow.
 
 ## Step 2: Secrets
-Never paste the client secret or developer token into Claude, docs or messages. Save them with hidden input instead. On macOS, run this in a terminal (or from Claude Code with `!`):
+Never paste the client secret or developer token into Claude, docs or messages. Save them with pop-up dialogs instead (hidden input for the two secrets, normal input for the IDs). On macOS, run this as ONE block in a terminal, or from Claude Code with `!`:
 
-  umask 077; mkdir -p ~/.msads && chmod 700 ~/.msads
-  ask() { osascript -e "text returned of (display dialog \"$1\" default answer \"\" with hidden answer)"; }
-  { echo "MSADS_CLIENT_ID=$(ask 'Application (client) ID')"
-    echo "MSADS_CLIENT_SECRET=$(ask 'Client secret VALUE')"
-    echo "MSADS_DEVELOPER_TOKEN=$(ask 'Developer token (Microsoft Ads → Tools → Developer Portal)')"
-    echo "MSADS_CUSTOMER_ID=$(ask 'Customer ID')"
-    echo "MSADS_ACCOUNT_ID=$(ask 'Account ID')"; } > ~/.msads/msads.env
+  ( umask 077; mkdir -p ~/.msads && chmod 700 ~/.msads
+    ask()  { osascript -e "text returned of (display dialog \"$1\" default answer \"\")"; }
+    hide() { osascript -e "text returned of (display dialog \"$1\" default answer \"\" with hidden answer)"; }
+    CID=$(ask 'Application (client) ID') &&
+    SECRET=$(hide 'Client secret VALUE (not the Secret ID)') &&
+    DEV=$(hide 'Developer token (Microsoft Ads → Tools → Developer Portal)') &&
+    CUST=$(ask 'Customer ID') &&
+    ACCT=$(ask 'Account ID') &&
+    printf 'MSADS_CLIENT_ID=%s\nMSADS_CLIENT_SECRET=%s\nMSADS_DEVELOPER_TOKEN=%s\nMSADS_CUSTOMER_ID=%s\nMSADS_ACCOUNT_ID=%s\n' \
+      "$CID" "$SECRET" "$DEV" "$CUST" "$ACCT" > ~/.msads/msads.env.new &&
+    chmod 600 ~/.msads/msads.env.new && mv ~/.msads/msads.env.new ~/.msads/msads.env &&
+    echo "Saved ~/.msads/msads.env" || echo "Cancelled. Nothing was changed." )
 
-`umask 077` makes the file private (0600) from the moment it's created. On other systems, use `umask 077` and `read -s` for each value. To keep secrets somewhere else, set MSADS_SECRETS_DIR to that folder. Never commit this file.
+The file is only written once every value is entered, so cancelling a dialog leaves any existing file untouched. The parentheses keep `umask 077` (private files) inside this block. On other systems, do the same with `read -s` for the two secrets. To keep secrets somewhere else, set MSADS_SECRETS_DIR to that folder. Never commit this file.
 
 ## Step 3: Python env
 python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
