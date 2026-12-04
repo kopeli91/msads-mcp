@@ -12,10 +12,13 @@ Clone the repo, open Claude Code in the folder, and say:
 
 The setup prompt walks Claude (or you) through every step. It covers the Azure app registration, secrets, one-time sign-in and registering the server.
 
+Using the **Claude Desktop** app instead of Claude Code? Follow [CLAUDE_DESKTOP.md](CLAUDE_DESKTOP.md).
+
 ## What's in here
 
 | file | what it does |
 |---|---|
+| `CLAUDE_DESKTOP.md` | how to add the server to the Claude Desktop app |
 | `SETUP_PROMPT.md` | the full setup guide, written as a prompt you can give Claude |
 | `auth.py` | one-time OAuth sign-in that stores a refresh token |
 | `server.py` | the MCP server, with the tools `campaigns` and `conversion_goals` |
