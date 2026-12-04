@@ -17,29 +17,36 @@ Before anything else, check which kind of login it is:
 - Go to API permissions → APIs my organization uses → Microsoft Advertising → Delegated → msads.manage. It has to be Delegated, because the Microsoft Ads API has no client-credentials flow.
 
 ## Step 2: Secrets
-Create ~/.msads/msads.env (or set MSADS_SECRETS_DIR to use another folder) with chmod 600. Never commit it, and never paste it into chat, docs or messages:
-  MSADS_CLIENT_ID=<client id>
-  MSADS_CLIENT_SECRET=<secret value>
-  MSADS_DEVELOPER_TOKEN=<from Microsoft Ads → Tools → Developer Portal>
-  MSADS_CUSTOMER_ID=<customer id>
-  MSADS_ACCOUNT_ID=<account id>
+Never paste the client secret or developer token into Claude, docs or messages. Save them with hidden input instead. On macOS, run this in a terminal (or from Claude Code with `!`):
+
+  umask 077; mkdir -p ~/.msads && chmod 700 ~/.msads
+  ask() { osascript -e "text returned of (display dialog \"$1\" default answer \"\" with hidden answer)"; }
+  { echo "MSADS_CLIENT_ID=$(ask 'Application (client) ID')"
+    echo "MSADS_CLIENT_SECRET=$(ask 'Client secret VALUE')"
+    echo "MSADS_DEVELOPER_TOKEN=$(ask 'Developer token (Microsoft Ads → Tools → Developer Portal)')"
+    echo "MSADS_CUSTOMER_ID=$(ask 'Customer ID')"
+    echo "MSADS_ACCOUNT_ID=$(ask 'Account ID')"; } > ~/.msads/msads.env
+
+`umask 077` makes the file private (0600) from the moment it's created. On other systems, use `umask 077` and `read -s` for each value. To keep secrets somewhere else, set MSADS_SECRETS_DIR to that folder. Never commit this file.
 
 ## Step 3: Python env
 python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 ## Step 4: One-time sign-in
-Run `.venv/bin/python auth.py`. It opens the browser and stores a refresh token at ~/.msads/msads_token.json (chmod 600). Sign in with the MSA, not a work account.
+Run `.venv/bin/python auth.py`. It opens the browser and stores a refresh token at ~/.msads/msads_token.json (created 0600, in a 0700 folder). Sign in with the MSA, not a work account.
 
 How auth.py works:
 - It uses MSAL ConfidentialClientApplication with authority https://login.microsoftonline.com/common. It always uses `common`, never `organizations`.
 - SCOPES is ["https://ads.microsoft.com/msads.manage"] and nothing else. Don't add offline_access, because MSAL adds it itself and raises a "reserved scope" error.
+- msads.manage is the only scope Microsoft Ads offers, so the token itself could write. The server is the read-only guard: it only calls hard-coded query operations, and no tool takes an operation name.
+- The callback server listens on 127.0.0.1 only and ignores anything that isn't the sign-in redirect. MSAL checks state and uses PKCE, so a forged callback can't complete the sign-in.
 
 ## Step 5: Register with Claude Code (user scope, so every session loads it)
 claude mcp add --scope user msads -- <repo path>/.venv/bin/python <repo path>/server.py
 To check it worked, run `claude mcp list`. You should see: msads: ✔ Connected
 
 ## How server.py works
-- access_token() exchanges the stored refresh token through MSAL (common authority). It caches the access token until 60 seconds before it expires.
+- access_token() exchanges the stored refresh token through MSAL (common authority). It caches the access token until 60 seconds before it expires, and saves the new refresh token when Microsoft rotates it.
 - Campaign Management REST v13: POST https://campaign.api.bingads.microsoft.com/CampaignManagement/v13/<Operation>
   Headers: DeveloperToken, AuthenticationToken, CustomerId, CustomerAccountId, Content-Type: application/json
 - Reporting REST v13 (https://reporting.api.bingads.microsoft.com/Reporting/v13/) works as submit → poll → download (zip/csv). Check the account currency before quoting numbers.
@@ -51,5 +58,5 @@ To check it worked, run `claude mcp list`. You should see: msads: ✔ Connected
 - Error 2034 InvalidTimePeriodColumnForSummaryReport: the TimePeriod column can't be used with Aggregation: Summary.
 - AADSTS900144 "must contain client_id": a stale sign-in tab resubmitted without its query string. Close it and restart the flow.
 - AADSTS7000215 invalid client secret: either the Secret ID was copied instead of the Value, or the secret has expired.
-- campaigns returns a null bid strategy unless BiddingScheme is requested in ReturnAdditionalFields.
+- campaigns can return a null bid strategy, target ROAS and max CPC: it requests BidStrategyId, and the BiddingScheme details aren't always populated. Check the v13 reference if you need them.
 - Still unsolved: the read endpoint for campaign-level conversion goals. These failed: CampaignConversionGoals/QueryByCampaignIds, /QueryByIds and /Query (all 404), and ReturnAdditionalFields=CampaignConversionGoals (400). Check the v13 API reference before trying new guesses.

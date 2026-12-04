@@ -41,7 +41,13 @@ def access_token() -> str:
     )
     res = app.acquire_token_by_refresh_token(refresh, scopes=SCOPE)
     if "access_token" not in res:
-        raise RuntimeError(f"token refresh failed: {res}")
+        raise RuntimeError(f"token refresh failed: {res.get('error')}: {str(res.get('error_description', ''))[:300]}. "
+                           "Re-run auth.py.")
+    if res.get("refresh_token") and res["refresh_token"] != refresh:
+        # Microsoft rotates refresh tokens; keep the newest so sign-in doesn't lapse.
+        fd = os.open(f"{SEC}/msads_token.json", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            json.dump({"refresh_token": res["refresh_token"]}, fh)
     _token_cache.update(value=res["access_token"], expires=time.time() + res.get("expires_in", 3600))
     return _token_cache["value"]
 
@@ -55,8 +61,13 @@ def cm_post(operation: str, body: dict, with_account: bool = True) -> dict:
     }
     if with_account:
         headers["CustomerAccountId"] = ACCOUNT_ID
-    r = requests.post(f"{CM_BASE}/{operation}", headers=headers, json=body, timeout=60)
-    r.raise_for_status()
+    # Read-only: only the hard-coded query operations below are ever passed in here.
+    try:
+        r = requests.post(f"{CM_BASE}/{operation}", headers=headers, json=body, timeout=60)
+    except requests.RequestException as e:
+        raise RuntimeError(f"{operation} failed: {type(e).__name__}") from None
+    if not r.ok:
+        raise RuntimeError(f"{operation} -> {r.status_code}: {r.text[:500]}")
     return r.json()
 
 
